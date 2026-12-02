@@ -1,19 +1,21 @@
 # OVHcloud SiteInstitutionnel Landing Zone
 
-Infrastructure as Code bootstrap for the **SiteInstitutionnel** OVHcloud environment using **Terraform or OpenTofu**.
+Infrastructure as Code for the **SiteInstitutionnel** OVHcloud environment
+using Terraform.
 
-This repository bootstraps the initial OVHcloud landing zone:
+This repository manages the OVHcloud landing zone using separate Terraform
+roots and remote state:
 
 - OVHcloud vRack
 - Public Cloud project for development
 - Public Cloud project for production
-- vRack ↔ Public Cloud project association
-- OVHcloud IAM group
-- OVHcloud IAM user
-- Public Cloud administrative IAM policy
-- Separate Terraform state per environment
+- Shared vRack managed independently from workload environments
+- vRack ↔ Public Cloud project associations
+- Account-wide OVHcloud IAM groups, users, and group membership
+- A Public Cloud administrative IAM policy shared by configured groups
+- Separate remote Terraform state per root configuration
 - Environment-specific configuration
-- Reusable Terraform/OpenTofu modules
+- Reusable Terraform modules
 
 The infrastructure is designed to evolve toward a complete landing zone including private networking, Kubernetes, databases, gateways, container registry, DNS, monitoring, and CI/CD.
 
@@ -21,54 +23,44 @@ The infrastructure is designed to evolve toward a complete landing zone includin
 
 ## 1. Architecture
 
-The initial target architecture is:
+The current state ownership and desired account layout are:
 
 ```text
-                                    OVHcloud Account
-                                          │
-                    ┌─────────────────────┴─────────────────────┐
-                    │                                           │
-                    │                 IAM                       │
-                    │                                           │
-                    │        npsiovh_DevOps_Groupe              │
-                    │                  │                        │
-                    │                  └── mounaim               │
-                    │                                           │
-                    │              Public Cloud Admin            │
-                    │                 IAM Policy                 │
-                    │                                           │
-                    └─────────────────────┬─────────────────────┘
-                                          │
-                                          │
-                                  SiteInstitutionnel
-                                      vRack
-                                   pn-XXXXXXXX
-                                          │
-                         ┌────────────────┴────────────────┐
-                         │                                 │
-                         │                                 │
-                SiteInstitutionnel Dev              SiteInstitutionnel Prd
-                  Public Cloud Project               Public Cloud Project
-                         │                                 │
-                         │                                 │
-                    DEV networks                       PROD networks
-                         │                                 │
-                    Applications                       Applications
+OVHcloud account
+├── shared-iam state
+│   ├── npsiovh-public-cloud-admin policy
+│   │   ├── npsiovh_DevOps_Groupe
+│   │   │   └── mounaim
+│   │   └── npsiovh_Platform_Users
+│   │       └── john
+│   └── IAM roster: environments/shared-iam/iam-group-members.json
+├── shared-network state
+│   └── SiteInstitutionnel-vRack (pn-1393714)
+├── dev state
+│   └── SiteInstitutionnel Dev project ── attached to shared vRack
+└── prd state (configured, not initialized or provisioned)
+    └── future Prd project ── will use shared vRack
 ```
 
-The vRack is intended to provide shared private connectivity between the environments while the Public Cloud projects remain separated.
+Future environments such as Ppr should get their own root and state while
+consuming the same shared vRack output.
 
 ---
 
 # 2. Environments
 
-The repository contains two logical environments:
+The repository has two workload environments and two account-wide roots:
 
 ```text
 environments/
+├── shared-network/
+├── shared-iam/
 ├── dev/
-└── prod/
+└── prd/
 ```
+
+`shared-network` owns the vRack used by Dev, Prd, and future environments.
+Workload roots consume its `vrack_service_name` output from remote state.
 
 ## Development
 
@@ -108,13 +100,23 @@ ovh-siteinstitutionnel/
 │
 ├── environments/
 │   │
+│   ├── shared-network/
+│   │   ├── main.tf
+│   │   ├── variables.tf
+│   │   ├── terraform.tfvars.example
+│   │   └── outputs.tf
+│   │
+│   ├── shared-iam/
+│   │   ├── main.tf
+│   │   └── iam-group-members.json
+│   │
 │   ├── dev/
 │   │   ├── main.tf
 │   │   ├── variables.tf
 │   │   ├── terraform.tfvars.example
 │   │   └── outputs.tf
 │   │
-│   └── prod/
+│   └── prd/
 │       ├── main.tf
 │       ├── variables.tf
 │       ├── terraform.tfvars.example
@@ -130,7 +132,12 @@ ovh-siteinstitutionnel/
 │   └── iam/
 │       ├── main.tf
 │       ├── variables.tf
-│       └── outputs.tf
+│       ├── outputs.tf
+│       └── scripts/
+│           └── manage_iam_group_membership.py
+│
+├── tests/
+│   └── test_iam_group_membership.py
 │
 └── scripts/
     ├── init.sh
@@ -141,17 +148,19 @@ ovh-siteinstitutionnel/
 
 # 4. Prerequisites
 
-Before running the bootstrap, ensure the following are available.
+Before running Terraform, ensure the following are available.
 
 ## Required
 
 - OVHcloud account
 - OVHcloud Public Cloud access
 - OVHcloud API credentials
-- Terraform >= 1.6 or compatible OpenTofu version
+- Terraform >= 1.10 (the S3 backend uses native lock files)
+- Python 3
 - Git
 - Bash
 - OpenSSL
+- AWS CLI (for validating S3 profile access)
 
 ## OVHcloud API credentials
 
@@ -163,7 +172,7 @@ application_secret
 consumer_key
 ```
 
-These are used by Terraform/OpenTofu to authenticate against the OVHcloud API.
+These are used by Terraform to authenticate against the OVHcloud API.
 
 Do not commit these credentials to Git.
 
@@ -230,76 +239,31 @@ OVH API
 
 ---
 
-# 7. Initial repository creation
+# 7. Repository setup
 
-Create the directory structure with:
-
-```bash
-mkdir -p ovh-siteinstitutionnel/{bootstrap,environments/{dev,prod},modules/{ovh-project,iam},scripts}
-
-touch ovh-siteinstitutionnel/README.md
-touch ovh-siteinstitutionnel/.gitignore
-touch ovh-siteinstitutionnel/Makefile
-
-touch ovh-siteinstitutionnel/bootstrap/README.md
-
-touch ovh-siteinstitutionnel/environments/dev/{main.tf,variables.tf,terraform.tfvars.example,outputs.tf}
-touch ovh-siteinstitutionnel/environments/prod/{main.tf,variables.tf,terraform.tfvars.example,outputs.tf}
-
-touch ovh-siteinstitutionnel/modules/ovh-project/{main.tf,variables.tf,outputs.tf}
-touch ovh-siteinstitutionnel/modules/iam/{main.tf,variables.tf,outputs.tf}
-
-touch ovh-siteinstitutionnel/scripts/{init.sh,generate-password.sh}
-
-chmod +x ovh-siteinstitutionnel/scripts/*.sh
-```
-
-Then:
+The repository already contains the Terraform roots and reusable modules.
+Clone the repository rather than recreating its directories:
 
 ```bash
+git clone <repository-url> ovh-siteinstitutionnel
 cd ovh-siteinstitutionnel
 ```
 
+See [bootstrap/README.md](./bootstrap/README.md) for credentials, the S3
+backend profile, state prerequisites, and safe initialization order.
+
 ---
 
-# 8. Terraform or OpenTofu
+# 8. Terraform
 
-This repository is designed to work with either:
+The repository is tested with Terraform v1.17.2 and requires Terraform 1.10
+or later because the S3 backend uses the native `use_lockfile` option.
+OpenTofu is not currently validated in this repository.
 
-```text
-Terraform
-```
-
-or:
-
-```text
-OpenTofu
-```
-
-Examples below use:
+Examples use:
 
 ```bash
 terraform
-```
-
-If OpenTofu is used, replace:
-
-```bash
-terraform
-```
-
-with:
-
-```bash
-tofu
-```
-
-For example:
-
-```bash
-tofu init
-tofu plan
-tofu apply
 ```
 
 ---
@@ -310,7 +274,7 @@ The OVHcloud Terraform provider is:
 
 ```hcl
 terraform {
-  required_version = ">= 1.6.0"
+  required_version = ">= 1.10.0"
 
   required_providers {
     ovh = {
@@ -337,31 +301,33 @@ The credentials themselves should come from environment variables.
 
 The bootstrap is responsible for account-level infrastructure.
 
-The initial resources are:
+The shared and environment resources are separated by root:
 
 ```text
 OVHcloud Account
 │
-├── vRack
+├── shared-network state
+│   └── vRack
 │
-├── Public Cloud project
-│   └── SiteInstitutionnel Dev
+├── shared-iam state
+│   └── account-wide IAM
 │
-└── IAM
-    ├── Group
-    │   └── npsiovh_DevOps_Groupe
-    │
-    └── User
-        └── mounaim
+├── Dev state
+│   └── SiteInstitutionnel Dev project attached to vRack
+│
+└── Prd/Ppr states
+    └── projects attached to the same vRack
 ```
 
-The production project is then associated with the existing vRack.
+The shared vRack is created and managed only from
+`environments/shared-network`. Dev, Prd, and future environment roots read its
+service name from that root's remote-state output.
 
 ---
 
-# 11. vRack
+# 11. Shared vRack
 
-The initial vRack is:
+The shared vRack is managed in its own root and state:
 
 ```text
 SiteInstitutionnel-vRack
@@ -373,18 +339,29 @@ Example:
 pn-XXXXXXXXXXXX
 ```
 
-The vRack is shared between the environments:
+The vRack is shared between workload environments:
 
 ```text
                     SiteInstitutionnel-vRack
                              │
                 ┌────────────┴────────────┐
                 │                         │
-          Dev Public Cloud          Prod Public Cloud
+          Dev Public Cloud          Prd Public Cloud
              Project                   Project
+                \                       /
+                 \                     /
+                  Future Ppr project
 ```
 
-This allows private networking to be expanded later.
+Each environment reads `vrack_service_name` from the shared-network S3 state.
+This keeps ownership of shared networking independent of Dev, Prd, or a future
+Ppr root.
+
+The provider cannot reliably refresh all vRack create-time fields after
+import. The resource deliberately ignores changes to `ovh_subsidiary`,
+`payment_mean`, and `plan` to prevent replacement of the existing attached
+vRack. `payment_mean` is deprecated by OVH; its warning is expected until the
+provider configuration can remove it without proposing replacement.
 
 ---
 
@@ -401,7 +378,7 @@ Recommended final naming:
 
 ```text
 SiteInstitutionnel Dev
-SiteInstitutionnel Prod
+SiteInstitutionnel Prd
 ```
 
 Each environment has its own Public Cloud project.
@@ -415,7 +392,7 @@ DEV
 and:
 
 ```text
-PROD
+PRD
 ```
 
 while the vRack provides shared private connectivity.
@@ -424,69 +401,118 @@ while the vRack provides shared private connectivity.
 
 # 13. IAM
 
-The landing zone creates:
+IAM users and groups are managed once from:
 
 ```text
-npsiovh_DevOps_Groupe
+environments/shared-iam/iam-group-members.json
 ```
 
-and:
+The JSON structure is group-first. Each group contains its users and their
+email addresses:
 
-```text
-mounaim
+```json
+{
+  "groups": [
+    {
+      "name": "npsiovh_DevOps_Groupe",
+      "description": "DevOps administrators",
+      "users": [
+        {
+          "username": "mounaim",
+          "email": "mounaim@example.com"
+        }
+      ]
+    },
+    {
+      "name": "npsiovh_Platform_Users",
+      "description": "Platform users",
+      "users": [
+        {
+          "username": "john",
+          "email": "john.doe@exemple.com",
+          "create": true,
+          "description": "John Doe"
+        }
+      ]
+    }
+  ]
+}
 ```
 
-The relationship is:
+IAM users, groups, and memberships are account-wide and managed only in the
+shared IAM Terraform root. Both Dev and Prod use these same groups. The JSON
+file is the source of truth for group assignment and email. The OVHcloud
+Terraform provider manages each user's primary group; additional memberships
+are managed through the OVH IAM API. Repeat the same username and email under
+each group to assign that user to multiple groups. The email must be identical
+in every entry. The first group containing a user is that user's primary group.
+Existing users are checked through the OVH API. A user marked `"create": true`
+is created by Terraform and requires an initial password from the sensitive
+`user_passwords` input, keyed by login. Never put passwords in the JSON roster
+or commit them. OVH's provider stores the password in Terraform state, so only
+create users after the shared IAM state is in a private, encrypted remote
+backend. New groups can be created from the JSON, while existing groups must be
+imported before applying.
 
-```text
-npsiovh_DevOps_Groupe
-          │
-          └── mounaim
-```
+The IAM module uses the `REGULAR` group role by default. Group role and IAM
+policy permissions are separate controls; the attached policy determines the
+Public Cloud actions members can perform.
 
-The group receives the Public Cloud administrative IAM policy.
+For example, to add `mounaim` to a second group, add another group object and
+include the same `username` and `email` in its `users` list.
+
+The membership helper uses the `OVH_APPLICATION_KEY`,
+`OVH_APPLICATION_SECRET`, and `OVH_CONSUMER_KEY` environment variables
+described above. The API credentials must allow listing group members and
+adding/removing users from groups. Terraform tracks these additional
+memberships and adds or removes them when the JSON changes. Make membership
+changes through the JSON; out-of-band changes in the OVH console are not
+automatically detected by Terraform.
+
+The shared IAM Terraform configuration attaches both the
+`npsiovh_DevOps_Groupe` and `npsiovh_Platform_Users` groups to the
+`npsiovh-public-cloud-admin` policy. This grants every member full Public Cloud
+API administration across all Public Cloud projects, including Dev and Prd;
+it is not limited to Kubernetes. Use `terraform plan` in the shared IAM root
+to confirm whether configured IAM changes have been applied to the live account.
+
+The `npsiovh_Platform_Users` group and the `john` IAM user are declared in the
+roster. The Dev project currently has no Managed Kubernetes cluster. Since this
+group receives the broad Public Cloud admin policy, John will have broad Public
+Cloud permissions rather than a Kubernetes-only grant.
 
 ---
 
-# 14. IAM user
+# 14. IAM state ownership
 
-The IAM user is:
+The IAM module has been moved out of Dev and is owned by the shared IAM root.
+Its state is now in the shared IAM S3 backend. Do not repeat the old
+`terraform state mv` command or manage IAM from Dev or Prd. The module's
+`moved` blocks retain the existing group's and user's resource addresses.
 
-```text
-mounaim
-```
-
-The user's email is configurable.
-
-Example:
-
-```hcl
-iam_user_email = "mounaim@example.com"
-```
-
-Replace this placeholder with the actual email address.
-
-The initial password is also configurable.
-
-Do not commit the password.
+The user resource has `prevent_destroy`; removing a user from the JSON does not
+delete the OVH IAM account. Remove legacy `iam_*` settings from ignored local
+environment `terraform.tfvars` files; the roster is now the source of truth.
 
 ---
 
 # 15. Public Cloud permissions
 
-The requirement is:
+The `npsiovh-public-cloud-admin` policy is attached to both groups:
 
 ```text
-mounaim
-    │
-    ▼
-npsiovh_DevOps_Groupe
-    │
-    ▼
-Public Cloud administrator
+npsiovh-public-cloud-admin
+   ├── npsiovh_DevOps_Groupe
+   │       └── mounaim
+   └── npsiovh_Platform_Users
+           └── john
 ```
 
-The intended permission scope is Public Cloud rather than unrestricted administration of every OVHcloud service.
+The policy allows `publicCloudProject:apiovh:*` on
+`urn:v1:eu:resource:publicCloudProject:*`. Therefore, every member of either
+group receives broad administrative access across all Public Cloud projects,
+including Dev and Prd. It does not grant account-wide administration of
+unrelated OVHcloud products, and it is not a Kubernetes-only policy.
 
 This distinction is important.
 
@@ -495,7 +521,7 @@ The desired model is:
 ```text
 Public Cloud
     ├── Dev
-    └── Prod
+    └── Prd
 ```
 
 rather than:
@@ -511,7 +537,8 @@ Entire OVHcloud account
     └── Everything else
 ```
 
-This follows the principle of least privilege.
+This is an intentionally broad Public Cloud grant. Review it before adding
+other users to either group.
 
 ---
 
@@ -544,6 +571,11 @@ Then edit:
 vi environments/dev/terraform.tfvars
 ```
 
+The vRack name, description, and payment settings belong to
+`environments/shared-network`, not the Dev project root. Remove any old
+`vrack_name`, `vrack_description`, and `payment_mean` entries from the ignored
+Dev `terraform.tfvars` file.
+
 Example:
 
 ```hcl
@@ -553,53 +585,62 @@ ovh_subsidiary = "fr"
 
 project_name = "SiteInstitutionnel Dev"
 
-vrack_name = "SiteInstitutionnel-vRack"
-
-vrack_description = "Shared vRack for SiteInstitutionnel Dev and Prod"
-
-payment_mean = "default-payment-mean"
-
 project_plan_code = "project.2018"
-
-iam_group_name = "npsiovh_DevOps_Groupe"
-
-iam_user_login = "mounaim"
-
-iam_user_email = "mounaim@example.com"
-
-iam_user_password = "CHANGE_ME"
 ```
 
 ---
 
-# 17. Generate IAM password
+# 17. IAM password handling
 
-A helper script is available:
+The JSON roster does not contain passwords. Existing IAM users are verified
+through the OVH API. A user marked `"create": true` is created by Terraform
+using the sensitive `user_passwords` input after the shared IAM state has been
+migrated to the encrypted remote backend. The password is stored in Terraform
+state, so never put it in JSON, a committed file, or shell history.
+
+For a new `john` account, enter the initial password without echo or shell
+history, then plan and apply from the shared IAM root:
 
 ```bash
-./scripts/generate-password.sh
+cd environments/shared-iam
+export TF_VAR_user_passwords="$(python3 -c 'import getpass,json; print(json.dumps({"john": getpass.getpass("Initial password for john: ")}))')"
+terraform plan
 ```
 
-Example:
+Apply only after reviewing the plan:
 
 ```bash
-$ ./scripts/generate-password.sh
-
-Generated password:
-
-XXXXXXXXXXXXXXXXXXXXXXXX
-
-Store it in your secret manager.
-Do NOT commit it to Git.
+terraform apply
+unset TF_VAR_user_passwords
 ```
 
-Use the generated value for the IAM user.
+Use the password variable only while creating users. Terraform marks it
+sensitive in output, but the provider stores the password in state. Keep the
+remote state encrypted and restrict access. Do not save plan files containing
+the password.
 
 ---
+
+## Shared IAM workflow
+
+IAM is planned and applied once from the shared root. Configure the S3 profile
+as described in [bootstrap/README.md](./bootstrap/README.md), then run:
+
+```bash
+cd environments/shared-iam
+terraform init
+terraform plan
+```
+
+Apply after reviewing the plan:
+
+```bash
+terraform apply
+```
+
+Development and production project infrastructure remain separate.
 
 # 18. Initialize development
-
-Move to the development environment:
 
 ```bash
 cd environments/dev
@@ -609,12 +650,6 @@ Initialize Terraform:
 
 ```bash
 terraform init
-```
-
-Or OpenTofu:
-
-```bash
-tofu init
 ```
 
 ---
@@ -654,12 +689,13 @@ Review the planned resources carefully.
 The plan should contain resources for:
 
 ```text
-vRack
 Public Cloud project
-IAM group
-IAM user
-IAM policy
 ```
+
+The vRack ownership transfer is complete: `environments/shared-network` owns
+the vRack, and Dev reads its service name from remote state. The last Dev plan
+after the transfer reported no changes. Continue to plan shared networking and
+IAM from their own roots.
 
 Do not apply the configuration if Terraform proposes unexpected destructive operations.
 
@@ -667,7 +703,7 @@ Do not apply the configuration if Terraform proposes unexpected destructive oper
 
 # 21. Apply development
 
-Once the plan has been reviewed:
+Apply Dev only when its reviewed plan contains the changes you intend:
 
 ```bash
 terraform apply
@@ -679,7 +715,7 @@ Confirm with:
 yes
 ```
 
-Terraform will create the landing-zone resources.
+Terraform will create or update the Dev project resources.
 
 ---
 
@@ -698,13 +734,10 @@ vrack_service_name
 public_cloud_project_id
 public_cloud_project_name
 public_cloud_project_urn
-iam_group
-iam_group_urn
-iam_user
-iam_user_urn
 ```
 
-The exact IDs and URNs are generated by OVHcloud.
+IAM outputs are available from the shared IAM root; exact IDs and URNs are
+generated by OVHcloud.
 
 ---
 
@@ -712,10 +745,14 @@ The exact IDs and URNs are generated by OVHcloud.
 
 Production should use the same reusable modules.
 
+The Prd root and its S3 backend key are configured, but Prd is intentionally
+not initialized, planned, or applied yet. Do not run these commands until the
+production environment is ready and approved.
+
 Move to:
 
 ```bash
-cd environments/prod
+cd environments/prd
 ```
 
 Create the variables file:
@@ -724,19 +761,10 @@ Create the variables file:
 cp terraform.tfvars.example terraform.tfvars
 ```
 
-Set the vRack service name:
-
-```hcl
-vrack_service_name = "pn-XXXXXXXXXXXX"
-```
-
-where:
-
-```text
-pn-XXXXXXXXXXXX
-```
-
-is the vRack created during the initial bootstrap.
+The Prd root reads the shared vRack service name from
+`environments/shared-network` remote state; do not duplicate it in Prd
+variables. A future Ppr root should use the same remote-state output and have
+its own backend key.
 
 Initialize:
 
@@ -763,6 +791,10 @@ Then:
 ```bash
 terraform apply
 ```
+
+IAM membership and Public Cloud IAM permissions for Prod come from the shared
+configuration in `environments/shared-iam`. Do not add a separate IAM module
+or duplicate the IAM JSON in the production state.
 
 ---
 
@@ -810,15 +842,57 @@ Remote state
     └── OVHcloud Object Storage / S3-compatible backend
 ```
 
-The development and production environments should have separate state:
+Each Terraform root has a separate state object in the same private bucket:
 
 ```text
-tfstate/
-├── siteinstitutionnel/dev.tfstate
-└── siteinstitutionnel/prod.tfstate
+siteinstitutionnel/
+├── dev/terraform.tfstate
+├── prd/terraform.tfstate
+├── shared-network/terraform.tfstate
+└── shared-iam/terraform.tfstate
 ```
 
-Remote state should be implemented before multiple engineers or CI/CD pipelines start modifying the infrastructure.
+The configured keys are:
+
+| Root | S3 state key | Current status |
+|---|---|---|
+| `shared-network` | `siteinstitutionnel/shared-network/terraform.tfstate` | Initialized; owns the shared vRack |
+| `shared-iam` | `siteinstitutionnel/shared-iam/terraform.tfstate` | Initialized; owns account-level IAM |
+| `dev` | `siteinstitutionnel/dev/terraform.tfstate` | Initialized; owns the Dev project |
+| `prd` | `siteinstitutionnel/prd/terraform.tfstate` | Backend configured, not initialized or provisioned |
+| Future `ppr` | `siteinstitutionnel/ppr/terraform.tfstate` | Create a separate root and key when needed |
+
+The bucket is `sacem-ovh-sites-institutionnels-tfstates`, using region `gra`
+and endpoint `https://s3.gra.io.cloud.ovh.net`. Every root enables server-side
+encryption and S3-native state locking. Keep the bucket private and enable
+versioning so previous state objects can be recovered. S3 credentials are
+separate from OVH API credentials; see [bootstrap/README.md](./bootstrap/README.md).
+
+Backends belong to root configurations. Child modules such as `ovh-project`
+inherit the state of the environment root that calls them; they cannot own a
+separate backend. Dev, Prd, and future environment roots read the
+`vrack_service_name` output from `shared-network`.
+
+## Completed vRack state transfer
+
+The vRack ownership split was completed on 2026-12-02:
+
+- The existing vRack (`pn-1393714`) is in the `shared-network` state.
+- The vRack resource and its order data sources were removed from the Dev
+  state with `terraform state rm`; this did not detach or delete the vRack.
+- The shared-network output is `pn-1393714`.
+- The shared-network plan and the Dev plan both reported no infrastructure
+  changes after the transfer.
+
+Do not repeat the import or the Dev `state rm` commands. The
+`ovh_vrack.siteinstitutionnel` lifecycle ignores imported create-time fields
+that the provider does not reliably refresh; removing that protection could
+cause Terraform to propose replacing the attached vRack. Stop and review any
+future plan that proposes vRack replacement or destruction.
+
+The Dev backup created before the transfer was stored outside the repository
+with restrictive permissions. Retain it until the remote states have been
+backed up and verified according to your state-retention policy.
 
 ---
 
@@ -831,14 +905,20 @@ Recommended:
 ```text
 State
 │
-├── bootstrap
+├── shared-network
+│
+├── shared-iam
 │
 ├── dev
 │
-└── prod
+├── prd
+│
+└── ppr (future)
 ```
 
-This prevents an accidental operation against one environment from affecting another environment's state.
+The bootstrap guide describes prerequisites; it is not a Terraform state root.
+Separate state prevents an operation in one root from changing another root's
+resources.
 
 ---
 
@@ -1002,7 +1082,7 @@ Recommended target:
                            │
              ┌─────────────┴─────────────┐
              │                           │
-            DEV                         PROD
+            DEV                         PRD
              │                           │
        Private Network              Private Network
              │                           │
@@ -1024,7 +1104,7 @@ VLAN 10
 DEV
 
 VLAN 20
-PROD
+PRD
 
 VLAN 30
 MANAGEMENT
@@ -1050,7 +1130,7 @@ DEV
 and:
 
 ```text
-PROD
+PRD
 
 10.20.0.0/16
 ```
@@ -1072,7 +1152,7 @@ DEV
 Production:
 
 ```text
-PROD
+PRD
 ├── 10.20.10.0/24
 │   └── application
 │
@@ -1147,7 +1227,7 @@ SiteInstitutionnel Dev
 Production should use a separate Kubernetes cluster:
 
 ```text
-SiteInstitutionnel Prod
+SiteInstitutionnel Prd
 │
 ├── Private Network
 │
@@ -1344,7 +1424,7 @@ Developer
 DevOps
     │
     ├── Dev administrator
-    └── Prod administrator
+    └── Prd administrator
 
 Auditor
     │
@@ -1370,15 +1450,15 @@ SiteInstitutionnel-vRack
 
 SiteInstitutionnel-Dev
 
-SiteInstitutionnel-Prod
+SiteInstitutionnel-Prd
 
 SiteInstitutionnel-Dev-Network
 
-SiteInstitutionnel-Prod-Network
+SiteInstitutionnel-Prd-Network
 
 SiteInstitutionnel-Dev-K8s
 
-SiteInstitutionnel-Prod-K8s
+SiteInstitutionnel-Prd-K8s
 ```
 
 IAM:
@@ -1411,7 +1491,7 @@ owner       = devops
 Production:
 
 ```text
-environment = prod
+environment = prd
 project     = siteinstitutionnel
 managed_by  = terraform
 owner       = devops
@@ -1511,18 +1591,27 @@ against production.
 The repository provides shortcuts:
 
 ```bash
+make init-iam
+make plan-iam
+make apply-iam
+
+make init-network
+make plan-network
+make apply-network
+
 make init-dev
 make plan-dev
 make apply-dev
 make destroy-dev
 
-make init-prod
-make plan-prod
-make apply-prod
-make destroy-prod
+make init-prd
+make plan-prd
+make apply-prd
+make destroy-prd
 ```
 
-These commands simply execute Terraform from the correct environment directory.
+These commands execute Terraform from the corresponding root. The Prd targets
+exist for future use; do not run them until Prd is ready and approved.
 
 ---
 
@@ -1533,29 +1622,28 @@ Typical development workflow:
 ```bash
 cd environments/dev
 
-terraform fmt
 terraform init
+terraform fmt -check
 terraform validate
 terraform plan
-terraform apply
 ```
 
-Or:
+Apply only after reviewing a plan with the intended changes:
 
 ```bash
-make init-dev
-make plan-dev
-make apply-dev
+terraform apply
 ```
 
 ---
 
 # 51. Production workflow
 
-Production should be more controlled:
+Prd has a configured backend and Terraform root, but it is intentionally not
+initialized or provisioned. When Prd is approved and ready, use the same
+review-first workflow:
 
 ```bash
-cd environments/prod
+cd environments/prd
 
 terraform fmt
 terraform init
@@ -1563,9 +1651,7 @@ terraform validate
 terraform plan
 ```
 
-Review the plan.
-
-After approval:
+Review the plan, then apply only after approval:
 
 ```bash
 terraform apply
@@ -1689,6 +1775,9 @@ terraform import <resource-address> <resource-id>
 
 The exact import identifier depends on the OVHcloud resource.
 
+The existing vRack is already imported into `shared-network`; do not import it
+again. See section 25 for the completed state transfer.
+
 ---
 
 # 55. Bootstrap vs application infrastructure
@@ -1787,7 +1876,7 @@ Before production workloads are deployed, confirm:
 ## Terraform
 
 ```text
-[ ] Terraform/OpenTofu installed
+[ ] Terraform 1.10 or later installed
 [ ] OVH provider initialized
 [ ] API credentials exported
 [ ] repository initialized
@@ -1796,18 +1885,18 @@ Before production workloads are deployed, confirm:
 ## IAM
 
 ```text
-[ ] npsiovh_DevOps_Groupe created
-[ ] mounaim created
-[ ] IAM policy created
-[ ] Public Cloud permissions validated
+[x] Existing DevOps group, mounaim, and policy adopted into shared IAM state
+[ ] Verify Platform Users group, John, and policy attachment in shared IAM plan
+[ ] Review the broad Public Cloud permissions granted to both groups
 ```
 
 ## Networking
 
 ```text
-[ ] vRack created
-[ ] Dev project attached
-[ ] Prod project attached
+[x] Existing vRack managed from shared-network state
+[x] Dev project attached
+[ ] Prd project attached
+[ ] Future Ppr project attached
 [ ] VLAN/IP plan defined
 [ ] Private networks planned
 ```
@@ -1825,20 +1914,19 @@ Before production workloads are deployed, confirm:
 
 ---
 
-# 59. Known placeholders
+# 59. Values to confirm
 
-The following values must be replaced before production use:
+Confirm environment-specific values before applying:
 
 ```text
-mounaim@example.com
-CHANGE_ME_USE_A_SECRET_MANAGER
-pn-XXXXXXXXXXXX
-YOUR_DOMAIN.example
 project.2018
 default-payment-mean
 ```
 
-The exact Public Cloud plan code should be verified against the OVHcloud account and region before applying.
+Verify that the Public Cloud plan code is available in the target account and
+region. The `payment_mean` argument is deprecated by OVH. The roster currently
+declares John's email as `john.doe@exemple.com`; verify that address is correct
+before creating his account.
 
 ---
 
@@ -1847,20 +1935,19 @@ The exact Public Cloud plan code should be verified against the OVHcloud account
 ## Phase 1 — Account bootstrap
 
 ```text
-[x] vRack
+[x] Import vRack into shared-network state
 [x] Dev Public Cloud project
-[x] IAM group
-[x] IAM user
-[x] Public Cloud IAM policy
+[x] Existing DevOps group, user, and policy in shared IAM state
+[ ] Verify Platform Users group, John, and policy membership against live state
 ```
 
 ## Phase 2 — Production foundation
 
 ```text
-[ ] Prod/Prd Public Cloud project
-[ ] Prod ↔ vRack
+[ ] Prd Public Cloud project
+[ ] Prd ↔ vRack
 [ ] Production deletion protection
-[ ] Remote state
+[x] Prd backend key configured (not initialized)
 ```
 
 ## Phase 3 — Networking
@@ -1890,7 +1977,7 @@ The exact Public Cloud plan code should be verified against the OVHcloud account
 ```text
 [ ] Git repository
 [ ] CI pipeline
-[ ] Terraform/OpenTofu validation
+[ ] Terraform validation
 [ ] Plan
 [ ] Approval
 [ ] Apply
@@ -1912,7 +1999,7 @@ The exact Public Cloud plan code should be verified against the OVHcloud account
 
 # 61. Final target architecture
 
-The final landing zone should evolve toward:
+The target landing zone may evolve toward:
 
 ```text
                                   OVHcloud Account
@@ -1923,10 +2010,10 @@ The final landing zone should evolve toward:
                     │                                         │
           ┌─────────┴──────────┐                 ┌────────────┴────────────┐
           │                    │                 │                         │
-       DevOps                 ReadOnly          DEV                       PROD
+       DevOps              Platform Users       DEV                       PRD
        Group                  Group              │                         │
-          │                                      │                         │
-       mounaim                           Private Network             Private Network
+          │                    │                 │                         │
+       mounaim                john        Private Network             Private Network
           │                                      │                         │
           │                              ┌───────┴───────┐         ┌───────┴───────┐
           │                              │               │         │               │
@@ -1938,7 +2025,7 @@ The final landing zone should evolve toward:
                                          │
                                       CI/CD
                                          │
-                                  Terraform/OpenTofu
+                                  Terraform
                                          │
                                   Remote State
 ```
@@ -1949,75 +2036,37 @@ The key principle is to keep **account-level bootstrap**, **environment infrastr
 
 # 62. First commands
 
-Once the repository is populated:
+Start with [bootstrap/README.md](./bootstrap/README.md) to configure the
+separate OVH API and S3 credentials. Do not copy credentials into Terraform
+variable files.
+
+The shared-network, shared-iam, and Dev roots use remote S3 state. Initialize
+and review them independently:
 
 ```bash
-cd ovh-siteinstitutionnel
+terraform -chdir=environments/shared-network init
+terraform -chdir=environments/shared-network plan
+
+terraform -chdir=environments/shared-iam init
+terraform -chdir=environments/shared-iam plan
+
+terraform -chdir=environments/dev init
+terraform -chdir=environments/dev plan
 ```
 
-Export your OVH credentials:
+Apply a root only after reviewing a plan with the intended changes:
 
 ```bash
-export OVH_ENDPOINT="ovh-eu"
-export OVH_APPLICATION_KEY="YOUR_APPLICATION_KEY"
-export OVH_APPLICATION_SECRET="YOUR_APPLICATION_SECRET"
-export OVH_CONSUMER_KEY="YOUR_CONSUMER_KEY"
+terraform -chdir=environments/shared-iam apply
 ```
 
-Create the development variables:
+For first-time creation of a user marked `"create": true`, set the sensitive
+`TF_VAR_user_passwords` variable using the password prompt in section 17 before
+planning and applying the IAM root. Unset it immediately afterward.
 
-```bash
-cp environments/dev/terraform.tfvars.example \
-   environments/dev/terraform.tfvars
-```
-
-Generate an IAM password:
-
-```bash
-./scripts/generate-password.sh
-```
-
-Edit:
-
-```bash
-vi environments/dev/terraform.tfvars
-```
-
-Initialize:
-
-```bash
-cd environments/dev
-terraform init
-```
-
-Validate:
-
-```bash
-terraform fmt
-terraform validate
-```
-
-Plan:
-
-```bash
-terraform plan
-```
-
-Review the plan carefully.
-
-Apply:
-
-```bash
-terraform apply
-```
-
-After successful deployment:
-
-```bash
-terraform output
-```
-
-The resulting outputs provide the identifiers needed for the next production/networking stages.
+The Dev project currently plans clean after the shared-vRack state transfer;
+there is no need to apply it when the plan has no changes. The Prd root is
+configured but intentionally remains uninitialized until production is ready.
 
 ---
 

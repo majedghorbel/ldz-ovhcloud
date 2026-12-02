@@ -1,0 +1,26 @@
+{
+  "groups": [
+    {
+      "name": "npsiovh_DevOps_Groupe",
+      "description": "DevOps administrators",
+      "users": [
+        {
+          "username": "mounaim",
+          "email": "mounaim@example.com"
+        }
+      ]
+    },
+    {
+      "name": "npsiovh_Platform_Users",
+      "description": "Platform users",
+      "users": [
+        {
+          "username": "john",
+          "email": "john.doe@exemple.com",
+          "create": true,
+          "description": "John Doe"
+        }
+      ]
+    }
+  ]
+}

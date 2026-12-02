@@ -1,5 +1,24 @@
 terraform {
-  required_version = ">= 1.6.0"
+  required_version = ">= 1.10.0"
+
+  backend "s3" {
+    bucket = "sacem-ovh-sites-institutionnels-tfstates"
+    key    = "siteinstitutionnel/dev/terraform.tfstate"
+    region = "gra"
+
+    endpoints = {
+      s3 = "https://s3.gra.io.cloud.ovh.net"
+    }
+
+    encrypt                     = true
+    use_lockfile                = true
+    use_path_style              = true
+    skip_credentials_validation = true
+    skip_region_validation      = true
+    skip_metadata_api_check     = true
+    skip_requesting_account_id  = true
+    skip_s3_checksum            = true
+  }
 
   required_providers {
     ovh = {
@@ -21,29 +40,26 @@ variable "ovh_endpoint" {
 
 data "ovh_me" "account" {}
 
-data "ovh_order_cart" "vrack" {
-  ovh_subsidiary = var.ovh_subsidiary
-  description    = "${var.vrack_name} order cart"
-}
+data "terraform_remote_state" "shared_network" {
+  backend = "s3"
 
-data "ovh_order_cart_product_plan" "vrack" {
-  cart_id        = data.ovh_order_cart.vrack.id
-  price_capacity = "renew"
-  product        = "vrack"
-  plan_code      = "vrack"
-}
+  config = {
+    bucket = "sacem-ovh-sites-institutionnels-tfstates"
+    key    = "siteinstitutionnel/shared-network/terraform.tfstate"
+    region = "gra"
 
-resource "ovh_vrack" "siteinstitutionnel" {
-  ovh_subsidiary = data.ovh_order_cart.vrack.ovh_subsidiary
+    endpoints = {
+      s3 = "https://s3.gra.io.cloud.ovh.net"
+    }
 
-  name        = var.vrack_name
-  description = var.vrack_description
-  payment_mean = var.payment_mean
-
-  plan {
-    duration     = data.ovh_order_cart_product_plan.vrack.selected_price[0].duration
-    plan_code    = data.ovh_order_cart_product_plan.vrack.plan_code
-    pricing_mode = data.ovh_order_cart_product_plan.vrack.selected_price[0].pricing_mode
+    encrypt                     = true
+    use_lockfile                = true
+    use_path_style              = true
+    skip_credentials_validation = true
+    skip_region_validation      = true
+    skip_metadata_api_check     = true
+    skip_requesting_account_id  = true
+    skip_s3_checksum            = true
   }
 }
 
@@ -62,26 +78,12 @@ data "ovh_order_cart_product_plan" "project" {
 module "project" {
   source = "../../modules/ovh-project"
 
-  ovh_subsidiary    = var.ovh_subsidiary
+  ovh_subsidiary      = var.ovh_subsidiary
   project_description = var.project_name
 
-  vrack_service_name = ovh_vrack.siteinstitutionnel.service_name
+  vrack_service_name = data.terraform_remote_state.shared_network.outputs.vrack_service_name
 
   plan_duration = data.ovh_order_cart_product_plan.project.selected_price[0].duration
   plan_code     = data.ovh_order_cart_product_plan.project.plan_code
   pricing_mode  = data.ovh_order_cart_product_plan.project.selected_price[0].pricing_mode
-
-  depends_on = [
-    ovh_vrack.siteinstitutionnel
-  ]
-}
-
-module "iam" {
-  source = "../../modules/iam"
-
-  group_name        = var.iam_group_name
-  user_login        = var.iam_user_login
-  user_email        = var.iam_user_email
-  user_password     = var.iam_user_password
-  user_description  = "DevOps administrator for SiteInstitutionnel"
 }

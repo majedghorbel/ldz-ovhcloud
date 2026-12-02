@@ -8,11 +8,6 @@ variable "project_name" {
   default = "SiteInstitutionnel Prd"
 }
 
-variable "vrack_service_name" {
-  description = "vRack created by the landing zone"
-  type        = string
-}
-
 variable "project_plan_code" {
   type    = string
   default = "project.2018"

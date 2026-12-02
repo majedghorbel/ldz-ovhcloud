@@ -1,0 +1,5 @@
+ovh_endpoint      = "ovh-eu"
+ovh_subsidiary    = "fr"
+vrack_name        = "SiteInstitutionnel-vRack"
+vrack_description = "vRack du SiteInstitutionnel Dev"
+payment_mean      = "default-payment-mean"

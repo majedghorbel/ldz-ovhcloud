@@ -1,7 +1,25 @@
 TF ?= terraform
 
-.PHONY: init-dev plan-dev apply-dev destroy-dev \
-        init-prod plan-prod apply-prod destroy-prod
+.PHONY: init-iam plan-iam apply-iam init-network plan-network apply-network \
+        init-dev plan-dev apply-dev destroy-dev init-prd plan-prd apply-prd destroy-prd
+
+init-iam:
+	cd environments/shared-iam && $(TF) init
+
+plan-iam:
+	cd environments/shared-iam && $(TF) plan
+
+apply-iam:
+	cd environments/shared-iam && $(TF) apply
+
+init-network:
+	cd environments/shared-network && $(TF) init
+
+plan-network:
+	cd environments/shared-network && $(TF) plan
+
+apply-network:
+	cd environments/shared-network && $(TF) apply
 
 init-dev:
 	cd environments/dev && $(TF) init
@@ -15,14 +33,14 @@ apply-dev:
 destroy-dev:
 	cd environments/dev && $(TF) destroy
 
-init-prod:
-	cd environments/prod && $(TF) init
+init-prd:
+	cd environments/prd && $(TF) init
 
-plan-prod:
-	cd environments/prod && $(TF) plan
+plan-prd:
+	cd environments/prd && $(TF) plan
 
-apply-prod:
-	cd environments/prod && $(TF) apply
+apply-prd:
+	cd environments/prd && $(TF) apply
 
-destroy-prod:
-	cd environments/prod && $(TF) destroy
+destroy-prd:
+	cd environments/prd && $(TF) destroy
