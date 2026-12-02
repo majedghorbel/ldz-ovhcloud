@@ -1,23 +1,36 @@
 {
   "groups": [
     {
-      "name": "npsiovh_DevOps_Groupe",
-      "description": "DevOps administrators",
+      "name": "npsiovh_DevOps_Users",
+      "description": "Development DevOps users",
       "users": [
         {
           "username": "mounaim",
-          "email": "mounaim@example.com"
+          "email": "mounaim@example.com",
+          "create": true
         }
       ]
     },
     {
       "name": "npsiovh_Platform_Users",
-      "description": "Platform users",
+      "description": "Development Platform users",
       "users": [
         {
           "username": "john",
           "email": "john.doe@exemple.com",
-          "create": true,
+          "create": false,
+          "description": "John Doe"
+        }
+      ]
+    },
+    {
+      "name": "prsiovh_DevOps_Users",
+      "description": "Production DevOps users",
+      "users": [
+        {
+          "username": "john",
+          "email": "john.doe@exemple.com",
+          "create": false,
           "description": "John Doe"
         }
       ]
